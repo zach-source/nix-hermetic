@@ -1,0 +1,80 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flake-check:
+    name: nix flake check (${{ matrix.system }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            system: x86_64-linux
+          - os: ubuntu-24.04-arm
+            system: aarch64-linux
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v32
+        with:
+          # enable_kvm chmod's /dev/kvm before the daemon starts, so Nix
+          # advertises the kvm feature and bind-mounts the device into builds.
+          # VM tests use accel=kvm:tcg and fall back to emulation when it is absent.
+          enable_kvm: true
+          extra_nix_config: |
+            sandbox = true
+            system-features = nixos-test benchmark big-parallel kvm uid-range
+
+      - name: Check KVM
+        run: |
+          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo "KVM is accessible. NixOS VM tests can use hardware acceleration."
+          else
+            echo "KVM is not accessible. NixOS VM tests will use TCG emulation."
+          fi
+
+      - name: Set up Cachix
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CACHIX_AUTH_TOKEN:-}" ]; then
+            echo "CACHIX_AUTH_TOKEN is not set; skipping Cachix push."
+            exit 0
+          fi
+          nix profile install nixpkgs#cachix
+          cachix authtoken "$CACHIX_AUTH_TOKEN"
+          cachix use nix-hermetic
+
+      - name: Check this flake
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -n "${CACHIX_AUTH_TOKEN:-}" ]; then
+            cachix watch-exec nix-hermetic -- nix flake check --print-build-logs --no-update-lock-file
+          else
+            nix flake check --print-build-logs --no-update-lock-file
+          fi
+
+      - name: Check the example consumer
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -n "${CACHIX_AUTH_TOKEN:-}" ]; then
+            cachix watch-exec nix-hermetic -- nix flake check --print-build-logs --no-update-lock-file ./examples/consumer
+          else
+            nix flake check --print-build-logs --no-update-lock-file ./examples/consumer
+          fi
