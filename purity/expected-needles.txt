@@ -1,0 +1,13 @@
+unlocked-input
+fetch-unhashed
+current-system
+get-env
+nix-path
+host-path
+/home/
+/Users/
+/etc/
+fetchTarball
+fetchGit
+fetchurl
+suggestion:

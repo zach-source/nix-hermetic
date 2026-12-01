@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          enable_kvm: true
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            sandbox = true
+            system-features = nixos-test benchmark big-parallel kvm
+
+      # Local store cache for the job, plus a restore of the closest previous
+      # store so an unchanged test is a hit on the next CI run. Cachix below
+      # is the shared cache when the repo has a token.
+      - uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ github.sha }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+          gc-max-store-size-linux: 8G
+
+      - name: Note whether Cachix is configured
+        id: cachix
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          if [ -n "$CACHIX_AUTH_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "CACHIX_AUTH_TOKEN is unset; skipping Cachix pull and push."
+          fi
+
+      - uses: cachix/cachix-action@v16
+        if: steps.cachix.outputs.enabled == 'true'
+        with:
+          name: ${{ vars.CACHIX_CACHE_NAME || 'nix-hermetic' }}
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      - name: Check /dev/kvm
+        run: |
+          test -r /dev/kvm
+          test -w /dev/kvm
+
+      - name: nix flake check
+        run: nix flake check --print-build-logs --accept-flake-config
+
+      - name: Prove unrelated edits do not rebuild a test
+        run: bash scripts/prove-rerun.sh
+
+      - name: Check the example consumer flake
+        working-directory: examples
+        run: nix flake check --accept-flake-config
