@@ -33,13 +33,18 @@ jobs:
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: Mic92/hestia@v3.1.0
+      - name: Fetch pinned hestia binary
+        run: bash scripts/fetch-hestia.sh
+
+      # Token-capture only: empty version + no binary input to the action.
+      # GC uses the sha256-verified binary from scripts/fetch-hestia.sh.
+      - uses: Mic92/hestia@dfed9ced335d28978ba74e513939a10db1f71025 # v3.1.0
         with:
-          version: v3.1.0
+          version: ""
 
       - name: Run garbage collection
         run: |
           set -euo pipefail
-          "$HESTIA_BIN" gc ${{ inputs.dry-run && '--dry-run' || '' }}
+          "${{ github.workspace }}/.hestia/hestia" gc ${{ inputs.dry-run && '--dry-run' || '' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}

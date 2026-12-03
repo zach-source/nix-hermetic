@@ -31,10 +31,15 @@ jobs:
             substituters = https://cache.nixos.org
             trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
 
+      - name: Fetch pinned hestia binary
+        run: bash scripts/fetch-hestia.sh
+
       # Free GHA-backed Nix binary cache. No account or secret. Replaces the
       # old cache-nix-action store tarball (which dominated warm-run time).
-      - uses: Mic92/hestia@v3.1.0
+      # Pin is the peeled v3.1.0 commit; binary is sha256-verified above.
+      - uses: Mic92/hestia@dfed9ced335d28978ba74e513939a10db1f71025 # v3.1.0
         with:
+          binary: ${{ github.workspace }}/.hestia/hestia
           # Do not re-upload paths already signed by cache.nixos.org.
           upstream-cache-filter: "true"
 
@@ -126,8 +131,12 @@ jobs:
             substituters = https://cache.nixos.org
             trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
 
-      - uses: Mic92/hestia@v3.1.0
+      - name: Fetch pinned hestia binary
+        run: bash scripts/fetch-hestia.sh
+
+      - uses: Mic92/hestia@dfed9ced335d28978ba74e513939a10db1f71025 # v3.1.0
         with:
+          binary: ${{ github.workspace }}/.hestia/hestia
           upstream-cache-filter: "true"
 
       - name: Note whether Cachix is configured
