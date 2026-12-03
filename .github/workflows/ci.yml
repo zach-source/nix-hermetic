@@ -18,7 +18,7 @@ jobs:
       # Hestia eviction probes need actions:read; artifact upload needs write.
       actions: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: cachix/install-nix-action@v32
         with:
@@ -119,7 +119,7 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: cachix/install-nix-action@v32
         with:
