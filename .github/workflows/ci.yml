@@ -65,6 +65,33 @@ jobs:
       - name: Prove unrelated edits do not rebuild a test
         run: bash scripts/prove-rerun.sh
 
+      - name: Build aggregate SBOMs
+        run: |
+          out=$(nix build .#hermetic-sboms --print-out-paths --no-link)
+          echo "aggregate=$out" >> "$GITHUB_ENV"
+          cp -a "$out" ./hermetic-sboms
+          # Trimmed sample for the job summary
+          {
+            echo "## Sample SBOM (script-hello, truncated)"
+            echo
+            echo '```json'
+            jq '{
+              bomFormat,
+              specVersion,
+              metadata: .metadata.component,
+              componentCount: (.components|length),
+              components: [.components[:5][] | {type, name, version, bom-ref, licenses, hashes}]
+            }' ./hermetic-sboms/tests/script-hello/bom.cdx.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload SBOM artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hermetic-sboms
+          path: hermetic-sboms
+          if-no-files-found: error
+
       - name: Check the example consumer flake
         working-directory: examples
         run: nix flake check --accept-flake-config

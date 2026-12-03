@@ -1,4 +1,4 @@
-{ lib, runners }:
+{ lib, runners, sbomLib }:
 let
   defaultTags = {
     script = [
@@ -146,19 +146,95 @@ let
       }
     else
       throw "nix-hermetic: test '${name}' has unknown type '${kind}'.";
+
+  mkSbomForTest =
+    name: testDrv: sbomCfg:
+    let
+      hermetic = testDrv.passthru.hermetic or { };
+      # Guest system toplevels are the real NixOS closure. The vm-test-run
+      # output itself often has empty runtime references.
+      guestRoots = hermetic.guestSystems or [ ];
+      driverRoot = lib.optional (hermetic ? driver && hermetic.driver != null) hermetic.driver;
+      extraRoots = guestRoots ++ driverRoot;
+      # User runtimeInputs plus always-on harness tools (bash/coreutils).
+      runtimeInputs =
+        (hermetic.runtimeInputs or [ ]) ++ (hermetic.sandboxTools or [ ]);
+    in
+    sbomLib.mkSbom {
+      inherit name;
+      inherit testDrv;
+      filteredSrc = hermetic.filtered or null;
+      inherit runtimeInputs;
+      inherit extraRoots;
+      flakeLock = sbomCfg.flakeLock or null;
+      spdx = sbomCfg.spdx or true;
+    };
 in
 {
   mkChecks =
-    { src ? null, tests }:
     {
+      src ? null,
+      tests,
+      # Separate SBOM derivations. Off by default for raw lib users; the
+      # flake-parts module turns this on unless hermetic.sbom.enable = false.
+      sbom ? {
+        enable = false;
+        flakeLock = null;
+        spdx = true;
+      },
+    }:
+    let
       checks = lib.mapAttrs (name: spec: build name spec src) tests;
+      sbomCfg = {
+        enable = sbom.enable or false;
+        flakeLock = sbom.flakeLock or null;
+        spdx = sbom.spdx or true;
+      };
+      sboms = lib.optionalAttrs sbomCfg.enable (
+        lib.mapAttrs (name: testDrv: mkSbomForTest name testDrv sbomCfg) checks
+      );
+      sbomChecks = lib.mapAttrs' (
+        name: sbomDrv:
+        lib.nameValuePair "sbom-${name}" (
+          sbomLib.validateSbom {
+            inherit name;
+            sbom = sbomDrv;
+            spdx = sbomCfg.spdx;
+          }
+        )
+      ) sboms;
+      sbomPackages = lib.mapAttrs' (
+        name: sbomDrv: lib.nameValuePair "sbom-${name}" sbomDrv
+      ) sboms;
+      aggregate =
+        if sboms == { } then
+          null
+        else
+          sbomLib.mkSbomAggregate {
+            sboms = sboms;
+          };
+    in
+    {
+      checks = checks // sbomChecks;
+      packages =
+        sbomPackages
+        // lib.optionalAttrs (aggregate != null) {
+          hermetic-sboms = aggregate;
+        };
+      sboms = sboms;
+      aggregateSbom = aggregate;
       manifest = {
         version = 1;
         tests = lib.mapAttrs (name: spec: {
           type = spec.type;
           tags = tagsOf spec;
           files = spec.files or null;
+          sbom = if sbomCfg.enable then "sbom-${name}" else null;
         }) tests;
+        sbom = {
+          enable = sbomCfg.enable;
+          spdx = sbomCfg.spdx;
+        };
       };
     };
 }

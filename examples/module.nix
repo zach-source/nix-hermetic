@@ -15,6 +15,9 @@
     in
     {
       hermetic.src = ./.;
+      # Default for the examples/ consumer flake. The repo root overrides this
+      # with its own flake.lock via module.nix.
+      hermetic.sbom.flakeLock = lib.mkDefault ./flake.lock;
       hermetic.tests = {
         script-hello = {
           type = "script";

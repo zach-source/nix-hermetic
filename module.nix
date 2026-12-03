@@ -32,6 +32,9 @@
       needles = pkgs.writeText "hermetic-lint-needles.txt" (builtins.readFile ./purity/expected-needles.txt);
     in
     {
+      # Root flake.lock so SBOM flake-input pins match this repo (not examples/).
+      hermetic.sbom.flakeLock = ./flake.lock;
+
       packages.purity-lint = lint;
       packages.hermetic = hermetic;
       packages.default = hermetic;

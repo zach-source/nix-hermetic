@@ -28,13 +28,15 @@ Supported tests: a generic script, pytest, Node's built-in runner, Go, Rust, in-
 }
 ```
 
-`nix flake check` builds every test. One test, or every test with a tag:
+`nix flake check` builds every test (and, by default, each test's SBOM). One test, a tag, or an SBOM:
 
 ```bash
 nix build .#checks.x86_64-linux.hello
 nix run .#hermetic -- run hello
 nix run .#hermetic -- run --tag unit
 nix run .#hermetic -- list
+nix run .#hermetic -- sbom hello
+nix run .#hermetic -- sbom --aggregate
 ```
 
 Tags and groups are the same list. Runners add a few tags of their own (`unit`, `e2e`, `python`, …). Tags you set are added to those.
@@ -57,6 +59,10 @@ outputs = { self, nixpkgs, nix-hermetic }:
           type = "script";
           files = [ "hello.sh" ];
           command = "bash hello.sh";
+        };
+        sbom = {
+          enable = true;
+          flakeLock = ./flake.lock;
         };
       }).checks
     );
@@ -172,6 +178,41 @@ Limits:
 - Go and Rust tests cannot fetch dependencies at test time. Vendor them, or depend only on the standard library.
 - The purity linter is a text scan, not a Nix parser. `''` strings can confuse the brace matcher around `fetch*`.
 
+## SBOMs
+
+Each test can get a separate SBOM derivation that describes what it ran against. The flake-parts module turns this on by default (`hermetic.sbom.enable = true`). Turn it off with `hermetic.sbom.enable = false`. For `lib.mkHermetic` / `mkChecks`, pass `sbom.enable = true` yourself.
+
+What goes into the SBOM:
+
+- Runtime/build closure of what the test actually used (`exportReferencesGraph` on the test output, filtered source, sandbox toolchain, and declared `runtimeInputs`): store path, nar hash, name/version (from derivation meta when known, otherwise parsed from the store path), license when meta is available, and reference edges.
+- For NixOS VM / e2e guest tests, each node's `system.build.toplevel` (and the test driver) is an extra graph root, so the guest system closure is covered even though the `vm-test-run-*` output itself has empty references.
+- Filtered source files the test saw, each with a SHA-256 content hash.
+- Locked flake inputs from `hermetic.sbom.flakeLock` (nixpkgs rev, narHash, …).
+- The test result (`passed`) and a SHA-256 of `junit.xml`, so the document says which exact dependencies a passing run validated.
+
+Formats: CycloneDX 1.6 JSON (`bom.cdx.json`) always; SPDX 2.3 JSON (`bom.spdx.json`) when `hermetic.sbom.spdx = true` (the default). Generation uses Nix's `exportReferencesGraph` inside the sandbox plus a bombon-style eval-time package catalog for licenses/versions, then a small Python writer. No network. Catalog metadata never invents components outside the closure graph.
+
+### Rerun trade-off
+
+SBOMs are **not** folded into the test derivation. Each SBOM is `packages.sbom-<name>` / a validated `checks.sbom-<name>` that *depends on* the test output. Running a test does not require building its SBOM, and enabling SBOMs does not change existing test hashes. The cost is a second derivation per test (and a schema-validation check) when you ask for SBOMs or run `nix flake check` with them enabled.
+
+### Outputs
+
+| Attribute | Meaning |
+| --- | --- |
+| `packages.sbom-<name>` | SBOM directory for one test |
+| `checks.sbom-<name>` | Builds that SBOM and validates it against vendored CycloneDX/SPDX schemas |
+| `packages.hermetic-sboms` | Aggregate tree: `tests/<name>/…`, `index.json`, combined `bom.cdx.json` |
+
+```bash
+nix build .#sbom-script-hello
+cat result/bom.cdx.json
+nix build .#hermetic-sboms
+nix run .#hermetic -- sbom --tag e2e
+```
+
+Set `hermetic.sbom.flakeLock = ./flake.lock;` so input pins show up. Schema files live under `lib/sbom/schemas/` and are checked with `check-jsonschema` offline.
+
 ## Purity linter
 
 `nix run .#purity-lint -- .` or `nix run .#hermetic -- lint .`
@@ -194,6 +235,8 @@ It scans `*.nix` and `flake.lock` and reports `file:line`, a rule id, and a sugg
 `.github/workflows/ci.yml` runs `nix flake check` on `ubuntu-latest` with the sandbox on and KVM enabled (`cachix/install-nix-action`, `enable_kvm: true`, `system-features` includes `kvm`). `/dev/kvm` is checked before the build.
 
 When `CACHIX_AUTH_TOKEN` is set, `cachix/cachix-action` uses the cache named by the `CACHIX_CACHE_NAME` repository variable, or `nix-hermetic` if that variable is unset, and pushes new paths. When the secret is unset, that step is skipped and the job still runs. `nix-community/cache-nix-action` also restores and saves the Nix store in GitHub Actions cache, so a later run can hit unchanged paths without a Cachix token.
+
+After `nix flake check`, CI builds `.#hermetic-sboms` and uploads the tree as a workflow artifact named `hermetic-sboms`. Schema validation is part of each `checks.sbom-*` derivation.
 
 ## Examples
 
