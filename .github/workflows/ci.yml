@@ -80,7 +80,7 @@ jobs:
               specVersion,
               metadata: .metadata.component,
               componentCount: (.components|length),
-              components: [.components[:5][] | {type, name, version, bom-ref, licenses, hashes}]
+              components: [.components[:5][] | {type, name, version, "bom-ref": .["bom-ref"], licenses, hashes}]
             }' ./hermetic-sboms/tests/script-hello/bom.cdx.json
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
