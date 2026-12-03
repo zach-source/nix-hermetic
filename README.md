@@ -233,11 +233,18 @@ It scans `*.nix` and `flake.lock` and reports `file:line`, a rule id, and a sugg
 
 ## CI
 
-`.github/workflows/ci.yml` runs `nix flake check` on `ubuntu-latest` and on `ubuntu-24.04-arm`. Both jobs turn the sandbox on and ask `cachix/install-nix-action` for KVM (`enable_kvm: true`, `system-features` includes `kvm`). The x86 job requires `/dev/kvm` before the build. The ARM job runs the same check when `/dev/kvm` is readable and writable. When that device is absent, NixOS VM checks are skipped: they require the `kvm` system feature (`enableKvm` defaults to true), and `ubuntu-24.04-arm` does not provide nested virtualization to accelerate them. The ARM job still evaluates the flake (`nix flake check --no-build`) and builds the remaining checks.
+`.github/workflows/ci.yml` builds checks on `ubuntu-latest` and `ubuntu-24.04-arm`. Both jobs turn the sandbox on and ask `cachix/install-nix-action` for KVM (`enable_kvm: true`, `system-features` includes `kvm`). The x86 job requires `/dev/kvm`. The ARM job builds every check when `/dev/kvm` is usable; when it is not, NixOS VM checks are skipped (they need the `kvm` system feature) while the flake is still evaluated and the other checks build.
 
-When `CACHIX_AUTH_TOKEN` is set, `cachix/cachix-action` uses the cache named by the `CACHIX_CACHE_NAME` repository variable, or `nix-hermetic` if that variable is unset, and pushes new paths. When the secret is unset, that step is skipped and the job still runs. `nix-community/cache-nix-action` also restores and saves the Nix store in GitHub Actions cache, so a later run can hit unchanged paths without a Cachix token.
+### Binary cache (warm CI)
 
-After `nix flake check`, CI builds `.#hermetic-sboms` and uploads the tree as a workflow artifact named `hermetic-sboms`. Schema validation is part of each `checks.sbom-*` derivation.
+Warm runs use a real Nix binary cache instead of packing the whole store into a GitHub Actions tarball:
+
+1. **[Hestia](https://github.com/Mic92/hestia)** — free, no account, no secret. CI pins the action to commit `dfed9ced335d28978ba74e513939a10db1f71025` (`v3.1.0`) and installs a release binary whose SHA-256 is checked in `scripts/fetch-hestia.sh` before the action runs. It stores build results in the GitHub Actions cache and exposes them to Nix as a local substituter. `upstream-cache-filter` is on so paths already signed by `cache.nixos.org` are not re-uploaded. A daily `hestia-gc.yml` workflow keeps the repo inside GitHub’s ~10 GB cache quota.
+2. **`nix-fast-build --skip-cached`** (`scripts/ci-checks.sh`) — evaluates checks with `nix-eval-jobs --check-cache-status` and only builds attributes whose outputs are missing from every configured substituter. Skipping a cached check avoids downloading its output.
+3. **`cache.nixos.org`** stays as the upstream substituter.
+4. **Optional Cachix** — when `CACHIX_AUTH_TOKEN` is set, `cachix/cachix-action` also pushes/pulls. Create a free public cache at [cachix.org](https://www.cachix.org) (name `nix-hermetic`, or set repository variable `CACHIX_CACHE_NAME`), then add a write token as the `CACHIX_AUTH_TOKEN` repository secret. Without that secret, CI still warms via hestia alone; Cachix is useful if you want the same cache on developer machines outside Actions.
+
+The SBOM step still realises `.#hermetic-sboms` so the workflow can upload the tree as an artifact. On a warm run those paths come from hestia (or Cachix) instead of a rebuild; schema validation remains part of each `checks.sbom-*` derivation.
 
 ## Examples
 

@@ -1,0 +1,50 @@
+# Garbage-collect the hestia (GitHub Actions) Nix binary cache.
+# Must run on the default branch: PR cache scopes die with the PR, but the
+# default-branch scope grows until GC runs.
+name: Hestia cache GC
+
+concurrency:
+  group: hestia-gc
+  cancel-in-progress: false
+
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Plan only; do not delete anything.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  gc:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Fetch pinned hestia binary
+        run: bash scripts/fetch-hestia.sh
+
+      # Token-capture only: empty version + no binary input to the action.
+      # GC uses the sha256-verified binary from scripts/fetch-hestia.sh.
+      - uses: Mic92/hestia@dfed9ced335d28978ba74e513939a10db1f71025 # v3.1.0
+        with:
+          version: ""
+
+      - name: Run garbage collection
+        run: |
+          set -euo pipefail
+          "${{ github.workspace }}/.hestia/hestia" gc ${{ inputs.dry-run && '--dry-run' || '' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
