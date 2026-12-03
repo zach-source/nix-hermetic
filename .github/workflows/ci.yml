@@ -59,7 +59,7 @@ jobs:
       # enough for warm CI. Create a free public cache at https://www.cachix.org
       # named nix-hermetic (or set vars.CACHIX_CACHE_NAME), then add a write
       # token as repository secret CACHIX_AUTH_TOKEN.
-      - uses: cachix/cachix-action@v16
+      - uses: cachix/cachix-action@v17
         if: steps.cachix.outputs.enabled == 'true'
         with:
           name: ${{ vars.CACHIX_CACHE_NAME || 'nix-hermetic' }}
@@ -150,7 +150,7 @@ jobs:
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: cachix/cachix-action@v16
+      - uses: cachix/cachix-action@v17
         if: steps.cachix.outputs.enabled == 'true'
         with:
           name: ${{ vars.CACHIX_CACHE_NAME || 'nix-hermetic' }}
