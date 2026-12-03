@@ -65,15 +65,23 @@ fi
 echo "prove-rerun: unrelated edit kept $after"
 
 echo "prove-rerun: editing dependency $needed"
-printf '\nneeded-edit\n' >> "$needed"
+# Unique payload so a previous local run of this script cannot leave the
+# expected output already in the store (which makes dry-run a false negative).
+payload="needed-edit-$(date +%s)-$$"
+printf '\n%s\n' "$payload" >> "$needed"
 changed=$(would_build "$attr")
 rebuilt=$(nix build "$attr" --print-build-logs --no-link --print-out-paths)
-if [ "$changed" = 0 ] || [ "$rebuilt" = "$before" ]; then
+# The out path moving is the proof. Dry-run should also plan a build unless
+# that exact store path was already realised somehow.
+if [ "$rebuilt" = "$before" ]; then
   echo "prove-rerun: editing a declared dependency did not rebuild the test" >&2
   echo "dry-run says rebuild=$changed" >&2
   echo "before $before" >&2
   echo "after  $rebuilt" >&2
   exit 1
+fi
+if [ "$changed" = 0 ]; then
+  echo "prove-rerun: warning: dry-run was a hit but out path moved to $rebuilt" >&2
 fi
 echo "prove-rerun: dependency edit moved the output to $rebuilt"
 echo "prove-rerun: passed"

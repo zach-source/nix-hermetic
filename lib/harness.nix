@@ -81,7 +81,18 @@ in
               testName
               files
               timeoutSec
+              filtered
               ;
+            # Packages on PATH / in the sandbox while the test ran. Passthru only;
+            # does not change the derivation hash. Used as SBOM closure roots.
+            runtimeInputs = runtimeInputs;
+            # Always-present harness tools (not part of the user-facing list).
+            sandboxTools = [
+              pkgs.coreutils
+              pkgs.bash
+            ];
+            guestSystems = [ ];
+            kind = "sandbox";
           };
         };
         meta = meta // {
@@ -140,17 +151,37 @@ in
       testDrv,
       passthru ? { },
       meta ? { },
+      # Guest NixOS system toplevels (one per node). Passthru for SBOM roots.
+      guestSystems ? null,
     }:
     let
       testName = assertName name;
       safe = lib.strings.sanitizeDerivationName testName;
+      # Prefer an explicit list; otherwise pull toplevels off runNixOSTest.nodes.
+      resolvedGuests =
+        if guestSystems != null then
+          guestSystems
+        else if testDrv ? nodes then
+          lib.mapAttrsToList (_name: node: node.system.build.toplevel) testDrv.nodes
+        else
+          [ ];
+      driver = if testDrv ? driver then testDrv.driver else null;
     in
     pkgs.runCommand "hermetic-${safe}"
       {
         inherit testDrv;
         passthru = passthru // {
           nixosTest = testDrv;
-          hermetic.testName = testName;
+          hermetic = {
+            inherit testName;
+            filtered = null;
+            kind = "nixos";
+            nixosTest = testDrv;
+            guestSystems = resolvedGuests;
+            driver = driver;
+            runtimeInputs = [ ];
+            sandboxTools = [ ];
+          };
         };
         meta = meta // {
           description = meta.description or "Hermetic test ${testName}";
