@@ -15,6 +15,7 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
+      # Hestia eviction probes need actions:read; artifact upload needs write.
       actions: write
     steps:
       - uses: actions/checkout@v4
@@ -26,15 +27,16 @@ jobs:
           extra_nix_config: |
             sandbox = true
             system-features = nixos-test benchmark big-parallel kvm
+            # Keep cache.nixos.org; hestia / optional Cachix add more substituters.
+            substituters = https://cache.nixos.org
+            trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
 
-      # Local store cache for the job, plus a restore of the closest previous
-      # store so an unchanged test is a hit on the next CI run. Cachix below
-      # is the shared cache when the repo has a token.
-      - uses: nix-community/cache-nix-action@v7
+      # Free GHA-backed Nix binary cache. No account or secret. Replaces the
+      # old cache-nix-action store tarball (which dominated warm-run time).
+      - uses: Mic92/hestia@v3.1.0
         with:
-          primary-key: nix-${{ runner.os }}-${{ github.sha }}
-          restore-prefixes-first-match: nix-${{ runner.os }}-
-          gc-max-store-size-linux: 8G
+          # Do not re-upload paths already signed by cache.nixos.org.
+          upstream-cache-filter: "true"
 
       - name: Note whether Cachix is configured
         id: cachix
@@ -45,9 +47,13 @@ jobs:
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "CACHIX_AUTH_TOKEN is unset; skipping Cachix pull and push."
+            echo "CACHIX_AUTH_TOKEN is unset; relying on hestia + cache.nixos.org."
           fi
 
+      # Optional shared cache for developer machines / forks. Hestia alone is
+      # enough for warm CI. Create a free public cache at https://www.cachix.org
+      # named nix-hermetic (or set vars.CACHIX_CACHE_NAME), then add a write
+      # token as repository secret CACHIX_AUTH_TOKEN.
       - uses: cachix/cachix-action@v16
         if: steps.cachix.outputs.enabled == 'true'
         with:
@@ -59,18 +65,20 @@ jobs:
           test -r /dev/kvm
           test -w /dev/kvm
 
-      - name: nix flake check
-        run: nix flake check --print-build-logs --accept-flake-config
+      - name: Build uncached checks
+        run: bash scripts/ci-checks.sh --kvm require
 
       - name: Prove unrelated edits do not rebuild a test
         run: bash scripts/prove-rerun.sh
 
+      # SBOMs need realised outputs for the artifact upload. Hestia substitutes
+      # them when cached; --skip-cached above already avoided downloading them
+      # during the check pass when nothing changed.
       - name: Build aggregate SBOMs
         run: |
-          out=$(nix build .#hermetic-sboms --print-out-paths --no-link)
+          out=$(nix build .#hermetic-sboms --print-out-paths --no-link --accept-flake-config)
           echo "aggregate=$out" >> "$GITHUB_ENV"
           cp -a "$out" ./hermetic-sboms
-          # Trimmed sample for the job summary
           {
             echo "## Sample SBOM (script-hello, truncated)"
             echo
@@ -93,8 +101,7 @@ jobs:
           if-no-files-found: error
 
       - name: Check the example consumer flake
-        working-directory: examples
-        run: nix flake check --accept-flake-config
+        run: bash scripts/ci-checks.sh --kvm require --flake examples
 
   # Separate job so the x86 steps above stay put. ubuntu-24.04-arm usually has
   # no /dev/kvm. VM checks require that feature (enableKvm defaults to true),
@@ -103,6 +110,9 @@ jobs:
     name: nix flake check (aarch64-linux)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
 
@@ -113,61 +123,39 @@ jobs:
           extra_nix_config: |
             sandbox = true
             system-features = nixos-test benchmark big-parallel kvm
+            substituters = https://cache.nixos.org
+            trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
 
-      - name: nix flake check
+      - uses: Mic92/hestia@v3.1.0
+        with:
+          upstream-cache-filter: "true"
+
+      - name: Note whether Cachix is configured
+        id: cachix
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          if [ -n "$CACHIX_AUTH_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: cachix/cachix-action@v16
+        if: steps.cachix.outputs.enabled == 'true'
+        with:
+          name: ${{ vars.CACHIX_CACHE_NAME || 'nix-hermetic' }}
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      - name: Build uncached checks
         run: |
           set -euo pipefail
           if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
-            echo "KVM is accessible. Running nix flake check, including NixOS VM tests."
-            nix flake check --print-build-logs --accept-flake-config
-            exit 0
+            echo "KVM is accessible. Building all checks (skip-cached)."
+            bash scripts/ci-checks.sh --kvm require
+          else
+            echo "This runner has no usable /dev/kvm."
+            echo "NixOS VM checks require the kvm system feature because enableKvm defaults to true."
+            echo "ubuntu-24.04-arm does not provide nested virtualization, so those checks are skipped."
+            bash scripts/ci-checks.sh --kvm skip
           fi
-
-          echo "This runner has no usable /dev/kvm."
-          echo "NixOS VM checks require the kvm system feature because enableKvm defaults to true."
-          echo "ubuntu-24.04-arm does not provide nested virtualization, so those checks are skipped."
-          echo "Evaluating the flake with nix flake check --no-build, then building the other checks."
-
-          case "$(uname -m)" in
-            aarch64|arm64) system=aarch64-linux ;;
-            *)
-              echo "expected an aarch64 runner, got $(uname -m)" >&2
-              exit 1
-              ;;
-          esac
-
-          nix flake check --no-build --accept-flake-config
-
-          report=$(nix eval --raw ".#checks.${system}" --apply '
-            checks:
-              let
-                names = builtins.attrNames checks;
-                skip = builtins.filter (name: checks.${name} ? nixosTest) names;
-                keep = builtins.filter (name: !(checks.${name} ? nixosTest)) names;
-              in
-                builtins.concatStringsSep "\n" skip
-                + "\n---\n"
-                + builtins.concatStringsSep "\n" keep
-          ')
-          skip=${report%%$'\n'---*}
-          keep=${report#*$'\n'---$'\n'}
-
-          if [ -z "$skip" ]; then
-            echo "No NixOS VM checks in this flake. Running a full nix flake check."
-            nix flake check --print-build-logs --accept-flake-config
-            exit 0
-          fi
-
-          echo "Skipping NixOS VM checks:"
-          printf '%s\n' "$skip" | sed 's/^/  /'
-
-          args=()
-          while IFS= read -r name; do
-            [ -n "$name" ] || continue
-            args+=(".#checks.${system}.${name}")
-          done <<< "$keep"
-          if [ "${#args[@]}" -eq 0 ]; then
-            echo "no non-VM checks to build" >&2
-            exit 1
-          fi
-          nix build --print-build-logs --no-link --accept-flake-config "${args[@]}"
