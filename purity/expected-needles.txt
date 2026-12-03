@@ -2,11 +2,22 @@ unlocked-input
 fetch-unhashed
 current-system
 get-env
+impure-builtin
 nix-path
 host-path
 /home/
 /Users/
 /etc/
+/nix/var/
+builtins.currentTime
+builtins.getFlake
+builtins.nixPath
+--impure
+rev is not 40 hex characters
+lock node 'git-short'
+lock node 'github-short'
+lock node 'gitlab-short'
+lock node 'sourcehut-short'
 fetchTarball
 fetchGit
 fetchurl

@@ -7,12 +7,13 @@ import sys
 from pathlib import Path
 
 SUGGESTIONS = {
-    "unlocked-input": "Commit flake.lock so this input has locked.rev and locked.narHash, or follow an input that is already locked.",
+    "unlocked-input": "Commit flake.lock so this input has locked.narHash and, for git, github, gitlab, and sourcehut, a locked.rev of 40 hex characters. Following an already locked input is also a pin.",
     "fetch-unhashed": 'Add sha256 or hash (fetchurl, fetchTarball, fetchzip) or rev (fetchGit, fetchTree). Example: fetchTarball { url = "..."; sha256 = "..."; }.',
     "current-system": "Pass system in from the flake (perSystem, or an explicit system argument) instead of builtins.currentSystem.",
     "get-env": "Pass the value in as a Nix function argument. Sandboxed builds cannot read the host environment.",
+    "impure-builtin": "Drop builtins.currentTime, builtins.getFlake, builtins.nixPath, and --impure. Pure evaluation cannot read the clock, NIX_PATH, or an unlocked flake.",
     "nix-path": "Use a flake input (inputs.nixpkgs) instead of a <nixpkgs> NIX_PATH lookup.",
-    "host-path": "Replace the host path with a nixpkgs package path or a path relative to the flake.",
+    "host-path": "Replace the host path with a nixpkgs package path or a path relative to the flake. Do not embed /home, /Users, /etc, or /nix/var.",
 }
 
 FETCH_NEEDS_REV = {"fetchGit", "fetchTree"}
@@ -28,7 +29,10 @@ URL_RE = re.compile(
 NIX_PATH_RE = re.compile(r"<nixpkgs(?:/[^>\n]*)?>")
 CURRENT_SYSTEM_RE = re.compile(r"\bbuiltins\.currentSystem\b")
 GET_ENV_RE = re.compile(r"\bbuiltins\.getEnv\b")
-HOST_PATH_RE = re.compile(r"(?<![A-Za-z0-9_])(?P<path>/(?:home|Users|etc)(?:/|$))")
+IMPURE_BUILTIN_RE = re.compile(r"\bbuiltins\.(?:currentTime|getFlake|nixPath)\b")
+IMPURE_FLAG_RE = re.compile(r"(?<![\w-])--impure\b")
+HOST_PATH_RE = re.compile(r"(?<![A-Za-z0-9_])(?P<path>/(?:home|Users|etc|nix/var)(?:/|$))")
+REV40_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 
 SKIP_DIRS = {".git", "result", "node_modules"}
 
@@ -146,6 +150,24 @@ def scan_simple(path, text, findings):
         findings.append(
             Finding(path, line_of(text, match.start()), "get-env", "builtins.getEnv reads the host environment")
         )
+    for match in IMPURE_BUILTIN_RE.finditer(text):
+        findings.append(
+            Finding(
+                path,
+                line_of(text, match.start()),
+                "impure-builtin",
+                f"{match.group(0)} is only available in impure evaluation",
+            )
+        )
+    for match in IMPURE_FLAG_RE.finditer(text):
+        findings.append(
+            Finding(
+                path,
+                line_of(text, match.start()),
+                "impure-builtin",
+                "--impure disables pure evaluation",
+            )
+        )
     for match in NIX_PATH_RE.finditer(text):
         findings.append(
             Finding(path, line_of(text, match.start()), "nix-path", f"{match.group(0)} looks up NIX_PATH")
@@ -175,6 +197,24 @@ def is_relative_path_url(url):
     return False
 
 
+def lock_problems(locked):
+    """Reasons a lock node is not a content pin.
+
+    Every locked node needs narHash. git, github, gitlab, and sourcehut
+    nodes also need a rev of 40 hex characters.
+    """
+    problems = []
+    if "narHash" not in locked:
+        problems.append("missing narHash")
+    if locked.get("type") in GIT_TYPES:
+        rev = locked.get("rev")
+        if not isinstance(rev, str):
+            problems.append("missing rev")
+        elif REV40_RE.fullmatch(rev) is None:
+            problems.append("rev is not 40 hex characters")
+    return problems
+
+
 def input_locked(lock, name):
     nodes = lock.get("nodes") or {}
     root_inputs = (nodes.get("root") or {}).get("inputs") or {}
@@ -184,9 +224,7 @@ def input_locked(lock, name):
     if not isinstance(node_key, str):
         return False
     locked = (nodes.get(node_key) or {}).get("locked")
-    if not isinstance(locked, dict) or "narHash" not in locked:
-        return False
-    if locked.get("type") in GIT_TYPES and "rev" not in locked:
+    if not isinstance(locked, dict) or lock_problems(locked):
         return False
     return True
 
@@ -233,9 +271,15 @@ def scan_flake_lock(path, findings):
         # absolute path is a host dependency and is reported by the host-path rule.
         if locked.get("type") in ("path", "file"):
             continue
-        if "narHash" not in locked or (locked.get("type") in GIT_TYPES and "rev" not in locked):
+        problems = lock_problems(locked)
+        if problems:
             findings.append(
-                Finding(path, 1, "unlocked-input", f"lock node '{name}' is missing rev or narHash")
+                Finding(
+                    path,
+                    1,
+                    "unlocked-input",
+                    f"lock node '{name}': {'; '.join(problems)}",
+                )
             )
 
 

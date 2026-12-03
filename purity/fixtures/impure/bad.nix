@@ -9,7 +9,26 @@ let
   home = "/home/user/project";
   users = "/Users/user/project";
   etc = "/etc/passwd";
+  nixVar = "/nix/var/nix/db";
+  now = builtins.currentTime;
+  unlockedFlake = builtins.getFlake "github:NixOS/nixpkgs";
+  nixPath = builtins.nixPath;
+  impureFlag = "nix flake check --impure";
 in
 {
-  inherit channel fromEnv floatingTarball floatingGit missingHash home users etc;
+  inherit
+    channel
+    fromEnv
+    floatingTarball
+    floatingGit
+    missingHash
+    home
+    users
+    etc
+    nixVar
+    now
+    unlockedFlake
+    nixPath
+    impureFlag
+    ;
 }

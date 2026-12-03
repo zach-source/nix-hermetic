@@ -221,18 +221,19 @@ It scans `*.nix` and `flake.lock` and reports `file:line`, a rule id, and a sugg
 
 | Rule | What it flags |
 | --- | --- |
-| `unlocked-input` | A `flake.nix` input URL that is not a `path:`/`file:` input and is not pinned by `flake.lock` (`locked.rev` for git inputs, and `locked.narHash`). Lock nodes missing those fields are flagged too. |
+| `unlocked-input` | A `flake.nix` input URL that is not a `path:`/`file:` input and is not pinned by `flake.lock` (`locked.narHash`, and for git, github, gitlab, and sourcehut a `locked.rev` of 40 hex characters). Lock nodes missing `narHash`, missing that rev, or carrying a shorter or non-hex rev are flagged too. |
 | `fetch-unhashed` | `builtins.fetchurl`, `fetchTarball`, and `fetchzip` (with or without the `builtins.` prefix) without `sha256` or `hash`. `fetchGit` and `fetchTree` without `rev` or a hash. |
 | `current-system` | `builtins.currentSystem`. |
 | `get-env` | `builtins.getEnv`. |
+| `impure-builtin` | `builtins.currentTime`, `builtins.getFlake`, `builtins.nixPath`, and `--impure`. |
 | `nix-path` | `<nixpkgs>` and `<nixpkgs/...>` lookups. |
-| `host-path` | Absolute `/home`, `/Users`, and `/etc` paths. |
+| `host-path` | Absolute `/home`, `/Users`, `/etc`, and `/nix/var` paths. |
 
 `checks.purity-self` lints this repo except `purity/fixtures/impure`, which is supposed to trip every rule. `checks.purity-fixtures` requires a clean fixture to pass and the impure fixture to mention each rule. Relative `path:` and `file:` inputs are treated as locked because Nix hashes that tree at evaluation. An absolute `path:/…` URL is still a host path.
 
 ## CI
 
-`.github/workflows/ci.yml` runs `nix flake check` on `ubuntu-latest` with the sandbox on and KVM enabled (`cachix/install-nix-action`, `enable_kvm: true`, `system-features` includes `kvm`). `/dev/kvm` is checked before the build.
+`.github/workflows/ci.yml` runs `nix flake check` on `ubuntu-latest` and on `ubuntu-24.04-arm`. Both jobs turn the sandbox on and ask `cachix/install-nix-action` for KVM (`enable_kvm: true`, `system-features` includes `kvm`). The x86 job requires `/dev/kvm` before the build. The ARM job runs the same check when `/dev/kvm` is readable and writable. When that device is absent, NixOS VM checks are skipped: they require the `kvm` system feature (`enableKvm` defaults to true), and `ubuntu-24.04-arm` does not provide nested virtualization to accelerate them. The ARM job still evaluates the flake (`nix flake check --no-build`) and builds the remaining checks.
 
 When `CACHIX_AUTH_TOKEN` is set, `cachix/cachix-action` uses the cache named by the `CACHIX_CACHE_NAME` repository variable, or `nix-hermetic` if that variable is unset, and pushes new paths. When the secret is unset, that step is skipped and the job still runs. `nix-community/cache-nix-action` also restores and saves the Nix store in GitHub Actions cache, so a later run can hit unchanged paths without a Cachix token.
 
