@@ -1,0 +1,71 @@
+{
+  "nodes": {
+    "git-short": {
+      "locked": {
+        "narHash": "sha256-0000000000000000000000000000000000000000000=",
+        "ref": "main",
+        "rev": "main",
+        "type": "git",
+        "url": "https://example.com/repo.git"
+      },
+      "original": {
+        "ref": "main",
+        "type": "git",
+        "url": "https://example.com/repo.git"
+      }
+    },
+    "github-short": {
+      "locked": {
+        "lastModified": 1,
+        "narHash": "sha256-0000000000000000000000000000000000000000000=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "abc1234",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "gitlab-short": {
+      "locked": {
+        "lastModified": 1,
+        "narHash": "sha256-0000000000000000000000000000000000000000000=",
+        "owner": "example",
+        "repo": "demo",
+        "rev": "nixos-unstable",
+        "type": "gitlab"
+      },
+      "original": {
+        "owner": "example",
+        "ref": "nixos-unstable",
+        "repo": "demo",
+        "type": "gitlab"
+      }
+    },
+    "sourcehut-short": {
+      "locked": {
+        "lastModified": 1,
+        "narHash": "sha256-0000000000000000000000000000000000000000000=",
+        "owner": "~example",
+        "repo": "demo",
+        "rev": "deadbeef",
+        "type": "sourcehut"
+      },
+      "original": {
+        "owner": "~example",
+        "ref": "main",
+        "repo": "demo",
+        "type": "sourcehut"
+      }
+    },
+    "root": {
+      "inputs": {}
+    }
+  },
+  "root": "root",
+  "version": 7
+}

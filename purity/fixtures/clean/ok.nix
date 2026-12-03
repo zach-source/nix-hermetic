@@ -13,7 +13,9 @@ let
     url = "https://example.com/repo.git";
     rev = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
   };
+  # A store path is content-addressed. It is not host state under /nix/var.
+  store = "/nix/store/00000000000000000000000000000000-example";
 in
 {
-  inherit lib tarball archive source;
+  inherit lib tarball archive source store;
 }

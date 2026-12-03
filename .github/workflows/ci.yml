@@ -68,3 +68,79 @@ jobs:
       - name: Check the example consumer flake
         working-directory: examples
         run: nix flake check --accept-flake-config
+
+  # Separate job so the x86 steps above stay put. ubuntu-24.04-arm usually has
+  # no /dev/kvm. VM checks require that feature (enableKvm defaults to true),
+  # so they are skipped there with an explicit reason. Other checks still build.
+  check-aarch64:
+    name: nix flake check (aarch64-linux)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          enable_kvm: true
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            sandbox = true
+            system-features = nixos-test benchmark big-parallel kvm
+
+      - name: nix flake check
+        run: |
+          set -euo pipefail
+          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo "KVM is accessible. Running nix flake check, including NixOS VM tests."
+            nix flake check --print-build-logs --accept-flake-config
+            exit 0
+          fi
+
+          echo "This runner has no usable /dev/kvm."
+          echo "NixOS VM checks require the kvm system feature because enableKvm defaults to true."
+          echo "ubuntu-24.04-arm does not provide nested virtualization, so those checks are skipped."
+          echo "Evaluating the flake with nix flake check --no-build, then building the other checks."
+
+          case "$(uname -m)" in
+            aarch64|arm64) system=aarch64-linux ;;
+            *)
+              echo "expected an aarch64 runner, got $(uname -m)" >&2
+              exit 1
+              ;;
+          esac
+
+          nix flake check --no-build --accept-flake-config
+
+          report=$(nix eval --raw ".#checks.${system}" --apply '
+            checks:
+              let
+                names = builtins.attrNames checks;
+                skip = builtins.filter (name: checks.${name} ? nixosTest) names;
+                keep = builtins.filter (name: !(checks.${name} ? nixosTest)) names;
+              in
+                builtins.concatStringsSep "\n" skip
+                + "\n---\n"
+                + builtins.concatStringsSep "\n" keep
+          ')
+          skip=${report%%$'\n'---*}
+          keep=${report#*$'\n'---$'\n'}
+
+          if [ -z "$skip" ]; then
+            echo "No NixOS VM checks in this flake. Running a full nix flake check."
+            nix flake check --print-build-logs --accept-flake-config
+            exit 0
+          fi
+
+          echo "Skipping NixOS VM checks:"
+          printf '%s\n' "$skip" | sed 's/^/  /'
+
+          args=()
+          while IFS= read -r name; do
+            [ -n "$name" ] || continue
+            args+=(".#checks.${system}.${name}")
+          done <<< "$keep"
+          if [ "${#args[@]}" -eq 0 ]; then
+            echo "no non-VM checks to build" >&2
+            exit 1
+          fi
+          nix build --print-build-logs --no-link --accept-flake-config "${args[@]}"
